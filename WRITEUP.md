@@ -396,13 +396,13 @@ of the bilinear upsampling every block applied to its 3C modulation maps.
 **Real loop, one node of 4 GH200** (job 3650209; 128 images per GPU, generator compiled in every arm, frozen text
 encoder, synthetic 32 x 32 latents with private captions; steady state = median of the 25-step windows 100-225):
 
-| arm (cumulative) | s/step | img/s/GPU | generator MFU |
-|---|---|---|---|
-| A: as trained | 0.3350 | 382 | 25.1% |
-| F1: + EMA foreach, DDP bucket view, DDP static graph | 0.3235 | 396 | 25.9% |
-| F2: + steer upsample once | 0.2950 | 433 | 28.4% |
-| AG: + GPU-side NaN / spike guard | 0.2960 | 433 | 28.4% |
-| H: + compiled frozen text encoder | **0.2700** | **475 (+24%)** | **31.2%** |
+| arm (cumulative) | s/step | img/s/GPU | generator MFU as logged | corrected MFU |
+|---|---|---|---|---|
+| A: as trained | 0.3350 | 382 | 25.1% | 11.3% |
+| F1: + EMA foreach, DDP bucket view, DDP static graph | 0.3235 | 396 | 25.9% | 11.7% |
+| F2: + steer upsample once | 0.2950 | 433 | 28.4% | 12.8% |
+| AG: + GPU-side NaN / spike guard | 0.2960 | 433 | 28.4% | 12.8% |
+| H: + compiled frozen text encoder | **0.2700** | **475 (+24%)** | **31.2%** | **14.1%** |
 
 A repeat of H (job 3650438) gave 0.2670 s/step, i.e. ~1% run-to-run noise. The GPU-side guard (deciding NaN / spike
 skips on the device to drop one host sync per step) changed nothing and is not included. After these changes the step
@@ -410,13 +410,15 @@ is GPU-bound (~90% compute busy) and power-capped: SM clock median 1,710 MHz of 
 81% of busy samples.
 
 **The step alone, one GH200** (job 3643558; compiled, synthetic latents and 64-token text context, frozen text;
-637.9 GFLOP per image for forward + backward):
+637.9 GFLOP per image for forward + backward as logged; the MFU in brackets uses the corrected count, see the note below):
 
 | per-GPU batch | as trained | `--steer_upsample_once` |
 |---|---|---|
-| 128 | 524 img/s, 33.8% MFU | **585 img/s, 37.7%** |
-| 192 | 503 img/s, 32.5% | 570 img/s, 36.7% |
-| 256 | 504 img/s, 32.5% | 572 img/s, 36.9% |
+| 128 | 524 img/s, 33.8% MFU (15.3%) | **585 img/s, 37.7% (17.0%)** |
+| 192 | 503 img/s, 32.5% (14.7%) | 570 img/s, 36.7% (16.6%) |
+| 256 | 504 img/s, 32.5% (14.7%) | 572 img/s, 36.9% (16.7%) |
+
+**Correction (2026-12-11): the logged MFU over-counted the FLOPs about 2.2x.** torch's `FlopCounterMode` (checked on 2.5 and 2.13) drops `groups` in its `convolution_backward` formula, so a depthwise conv's backward is counted C times too high (a 256-channel depthwise 7x7 conv reads fwd+bwd / fwd = 258 instead of 3), and the FCDM generator is mostly depthwise ConvNeXt blocks. `count_train_flops` now passes a corrected mapping (`perf_kit.t2i.fcdm.train.flop_counter`, tested in `tests/test_fcdm.py`). On the Agate shape (256 px, latent 4x32x32, 128 text tokens) the stock count is 627.2 GFLOP per image and the corrected one 283.3 (ratio 2.21). The corrected MFU columns are the measured throughputs times the corrected count against 989 TFLOP/s, i.e. the logged MFU x 0.452; they were computed, not re-measured. The speed-ups themselves (img/s) are unaffected, and so are the LLM, Ideogram 4 and Qwen MFU figures, which use analytic FLOP counts.
 
 A batch above 128 per GPU does not raise throughput. With the flag the share of inductor-fused kernels in GPU time
 fell from 40.5% to 30.7% and that of GEMMs / convs rose from 36.4% to 42.3%.

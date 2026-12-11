@@ -143,7 +143,7 @@ torchrun --nproc_per_node 4 -m perf_kit.train ...same flags...
 | **Qwen3.8-27B**, block-FP8 kept as FP8 codes (`--storage fp8`) | `perf_kit.train` | benchmarked (perf_kit only); production runs | 3,671 tokens/s, 37.6% MFU on 1 GH200, public data (job `q27b_4803691`). Earlier on 4 GH200: 1.82 vs 5.155 s/step for transformers + PEFT (2.83x), 36.8% MFU (Oct 2026, `results/prior_27b_private_data.json`) | 3,671 tokens/s: **public**; the 2.83x comparison: **internal, private SFT data, not reproducible from the repo** |
 | Dense **Llama 2 / 3** (incl. llama3 RoPE scaling), **Mistral** (no sliding window), **Qwen2 / 2.5** (q/k/v bias), **Qwen3** (q/k norm) | `perf_kit.train` | CPU float64-exact vs transformers + PEFT and GPU-checked on small random models; **not benchmarked on real checkpoints** | none | |
 | **Ideogram 4** DiT, LoRA on attention + MLP (one adapter or timestep-binned adapters) | `perf_kit.dit.ideogram4` | CPU float64-exact vs Ideogram's own transformer definition; the engine continued a production run from step ~2,420 to its end at 9,138 (job 4690086) | 1.86x vs LogoLabs' reference trainer, 35.9% MFU (19.6% before) on 1 node of 4 GH200 (jobs 4689237 vs 4688445, 2026-10-31); 1.87x, 33.0% MFU on 2 nodes (4688868 vs 4687262) | **internal, private data, not reproducible from the repo** |
-| **Agate** FCDM text-to-image (the Preview 001 / 002 generator, 190.9M parameters, 256 px) | `perf_kit.t2i.fcdm` | the loop changes are defaults of LogoLabs' Agate trainer since 2026-10-11; this repository's trainer is CPU-tested | +24% images/s in the real loop (382 to 475 img/s/GPU, generator MFU 25.1% to 31.2%; job 3650209, 2026-10-10); `--steer_upsample_once` alone +12% on the isolated step (524 to 585 img/s, 33.8% to 37.7% MFU; job 3643558) | 3650209: **internal, private captions, not reproducible from the repo**; 3643558: internal run on **synthetic inputs** (no private data), logs not in the repo |
+| **Agate** FCDM text-to-image (the Preview 001 / 002 generator, 190.9M parameters, 256 px) | `perf_kit.t2i.fcdm` | the loop changes are defaults of LogoLabs' Agate trainer since 2026-10-11; this repository's trainer is CPU-tested | +24% images/s in the real loop (382 to 475 img/s/GPU, generator MFU 11.3% to 14.1% with the corrected FLOP count; job 3650209, 2026-10-10); `--steer_upsample_once` alone +12% on the isolated step (524 to 585 img/s, 15.3% to 17.0% MFU; job 3643558) | 3650209: **internal, private captions, not reproducible from the repo**; 3643558: internal run on **synthetic inputs** (no private data), logs not in the repo |
 | MoE, sliding-window attention, vision towers, MTP heads, full fine-tuning of the LLMs, QLoRA, DoRA; Agate 512 px (Preview 003), Agate LoRA | | not supported | | |
 
 The Ideogram 4 and Agate numbers were measured with LogoLabs' internal trainers wrapped around the engine code that is
@@ -210,9 +210,9 @@ with the loop changes that made it faster on GH200:
 - `--compile`, `--ddp_bucket_view` (default), `--ddp_static_graph` (single micro-batch steps only).
 
 Measured on GH200 (internal; `results/internal_agate_2026-10.json`): in the real 256 px loop on one node, these took
-the step from 0.335 to 0.270 s (**382 to 475 images/s per GPU, +24%; generator MFU 25.1% to 31.2%**; job 3650209,
+the step from 0.335 to 0.270 s (**382 to 475 images/s per GPU, +24%; generator MFU 11.3% to 14.1%** (25.1% to 31.2% as first logged, which over-counted depthwise-conv FLOPs about 2.2x; see WRITEUP); job 3650209,
 synthetic latents with private captions); `--steer_upsample_once` alone made the isolated training step 12% faster
-(524 to 585 images/s, 33.8% to 37.7% MFU; job 3643558, synthetic inputs). On an internal 512 px LoRA fine-tune
+(524 to 585 images/s, 15.3% to 17.0% MFU with the corrected FLOP count; job 3643558, synthetic inputs). On an internal 512 px LoRA fine-tune
 (private data; the LoRA recipe is not included) `torch.compile` gave 2.19x (job 3650956).
 
 ```bash

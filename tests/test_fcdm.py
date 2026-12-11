@@ -59,6 +59,28 @@ def test_steer_upsample_once_is_the_same_function():
     assert float(outs[0].abs().max()) > 0             # the path is not inert
 
 
+def _fwd_bwd_flops(conv, x, counter):
+    x = x.clone().requires_grad_(True)
+    with counter as fc:
+        conv(x).sum().backward()
+    return fc.get_total_flops()
+
+
+def test_grouped_conv_backward_is_counted_like_two_forward_convs():
+    from torch.utils.flop_counter import FlopCounterMode
+    torch.manual_seed(0)
+    x = torch.randn(2, 64, 16, 16)
+    for groups in (1, 64):                            # dense and depthwise
+        conv = torch.nn.Conv2d(64, 64, 7, padding=3, groups=groups, bias=False)
+        with FlopCounterMode(display=False) as fc:
+            conv(x)
+        fwd = fc.get_total_flops()
+        assert _fwd_bwd_flops(conv, x, TR.flop_counter()) == 3 * fwd     # forward + grad_input + grad_weight
+    # the stock counter is right for dense convs; the fix must not change them
+    dense = torch.nn.Conv2d(64, 64, 3, padding=1, bias=False)
+    assert _fwd_bwd_flops(dense, x, TR.flop_counter()) == _fwd_bwd_flops(dense, x, FlopCounterMode(display=False))
+
+
 def test_ema_foreach_is_bit_identical_and_skips_frozen():
     m = _tiny(dtype=torch.float32)
     frozen = list(m.thinker.parameters())

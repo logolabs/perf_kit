@@ -117,10 +117,30 @@ def lr_at(step: int, total: int, args) -> float:
     return args.lr_min + (args.lr - args.lr_min) * 0.5 * (1 + math.cos(math.pi * q))
 
 
+def _conv_backward_flops(grad_out_shape, x_shape, w_shape, _bias, _stride, _padding, _dilation, transposed,
+                         _output_padding, _groups, output_mask, out_shape=None, **_kw) -> int:
+    """aten.convolution_backward: grad_input and grad_weight each cost the forward conv's FLOPs.
+
+    torch's stock formula (checked on 2.5 and 2.13) drops `groups` in this direction, so a depthwise conv's backward
+    is counted C times too high (a 256-channel depthwise 7x7 conv reads fwd+bwd / fwd = 258 instead of 3). The FCDM
+    generator is mostly depthwise ConvNeXt blocks, so the stock count roughly doubles its training FLOPs. The forward
+    count `conv_flop_count(x, w, out)` already scales with w's per-group input channels, so it is right for any
+    `groups`; grad_input and grad_weight are each one such conv."""
+    from torch.utils.flop_counter import conv_flop_count
+    f = conv_flop_count(list(x_shape), list(w_shape), list(grad_out_shape), transposed=transposed)
+    return f * (int(output_mask[0]) + int(output_mask[1]))
+
+
+def flop_counter():
+    """A FlopCounterMode with the grouped-conv backward corrected (see `_conv_backward_flops`)."""
+    from torch.utils.flop_counter import FlopCounterMode
+    return FlopCounterMode(display=False,
+                           custom_mapping={torch.ops.aten.convolution_backward: _conv_backward_flops})
+
+
 def count_train_flops(model, hw: int, ctx_dim: int, L: int, dev) -> float:
     """Training FLOPs of ONE image (forward + backward, flow loss) counted on the uncompiled model with
-    steer_upsample_once off; the RNG state is restored."""
-    from torch.utils.flop_counter import FlopCounterMode
+    steer_upsample_once off; the RNG state is restored. Grouped convs are counted correctly (`flop_counter`)."""
     from .flow import flow_loss
     once, model.steer_upsample_once = model.steer_upsample_once, False
     cpu_rng = torch.get_rng_state()
@@ -129,7 +149,7 @@ def count_train_flops(model, hw: int, ctx_dim: int, L: int, dev) -> float:
         x = torch.randn(n, 4, hw, hw, device=dev)
         ctx, mask = torch.randn(n, L, ctx_dim, device=dev), torch.ones(n, L, device=dev)
         t = torch.rand(n, device=dev)
-        with FlopCounterMode(display=False) as fc:
+        with flop_counter() as fc:
             with torch.autocast(dev.type, dtype=torch.bfloat16, enabled=dev.type == "cuda"):
                 loss = flow_loss(model, x, t, ctx, mask, torch.randn_like(x))
             loss.backward()
